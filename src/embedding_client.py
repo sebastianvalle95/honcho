@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 import threading
 from collections import defaultdict
 from typing import NamedTuple
@@ -28,18 +29,24 @@ class _EmbeddingClient:
 
     def __init__(self, api_key: str | None = None, provider: str | None = None):
         self.provider: str = provider or settings.LLM.EMBEDDING_PROVIDER
+        self.gemini_output_dimensionality: int | None = None
 
         if self.provider == "gemini":
-            if api_key is None:
-                api_key = settings.LLM.GEMINI_API_KEY
-            if not api_key:
-                raise ValueError("Gemini API key is required")
-            self.client: genai.Client | AsyncOpenAI = genai.Client(api_key=api_key)
-            self.model: str = "gemini-embedding-001"
-            # Gemini has a 2048 token limit
-            self.max_embedding_tokens: int = min(settings.MAX_EMBEDDING_TOKENS, 2048)
-            # Gemini batch size is not documented, using conservative estimate
-            self.max_batch_size: int = 100
+            self.client = self._build_gemini_client(api_key)
+            self.model = settings.LLM.GEMINI_EMBEDDING_MODEL
+            gemini_token_limit = (
+                8192 if self.model == "gemini-embedding-2-preview" else 2048
+            )
+            self.max_embedding_tokens = min(
+                settings.MAX_EMBEDDING_TOKENS, gemini_token_limit
+            )
+            self.gemini_output_dimensionality = (
+                settings.LLM.GEMINI_EMBEDDING_OUTPUT_DIMENSIONALITY
+                or settings.VECTOR_STORE.DIMENSIONS
+            )
+            # Gemini embedding requests return one vector per request in this
+            # runtime, so split batches before calling the API.
+            self.max_batch_size: int = 1
         elif self.provider == "openrouter":
             if api_key is None:
                 api_key = settings.LLM.OPENAI_COMPATIBLE_API_KEY
@@ -70,6 +77,31 @@ class _EmbeddingClient:
             settings.MAX_EMBEDDING_TOKENS_PER_REQUEST
         )
 
+    def _build_gemini_client(self, api_key: str | None) -> genai.Client:
+        if settings.LLM.GEMINI_EMBEDDING_BACKEND == "vertex":
+            project = (
+                settings.LLM.GEMINI_EMBEDDING_VERTEX_PROJECT
+                or os.getenv("GOOGLE_CLOUD_PROJECT")
+                or os.getenv("GOOGLE_PROJECT_ID")
+            )
+            location = settings.LLM.GEMINI_EMBEDDING_VERTEX_LOCATION
+            if not project:
+                raise ValueError(
+                    "Vertex Gemini embeddings require LLM_GEMINI_EMBEDDING_VERTEX_PROJECT or GOOGLE_CLOUD_PROJECT"
+                )
+            return genai.Client(vertexai=True, project=project, location=location)
+
+        if api_key is None:
+            api_key = settings.LLM.GEMINI_API_KEY
+        if not api_key:
+            raise ValueError("Gemini API key is required")
+        return genai.Client(api_key=api_key)
+
+    def _gemini_embed_config(self) -> dict[str, int]:
+        if self.gemini_output_dimensionality is None:
+            return {}
+        return {"output_dimensionality": self.gemini_output_dimensionality}
+
     async def embed(self, query: str) -> list[float]:
         token_count = len(self.encoding.encode(query))
 
@@ -82,7 +114,7 @@ class _EmbeddingClient:
             response = await self.client.aio.models.embed_content(
                 model=self.model,
                 contents=query,
-                config={"output_dimensionality": 1536},
+                config=self._gemini_embed_config(),
             )
             if not response.embeddings or not response.embeddings[0].values:
                 raise ValueError("No embedding returned from Gemini API")
@@ -116,7 +148,7 @@ class _EmbeddingClient:
                     response = await self.client.aio.models.embed_content(
                         model=self.model,
                         contents=batch,  # pyright: ignore[reportArgumentType]
-                        config={"output_dimensionality": 1536},
+                        config=self._gemini_embed_config(),
                     )
                     if response.embeddings:
                         for emb in response.embeddings:
@@ -252,7 +284,7 @@ class _EmbeddingClient:
                     response = await self.client.aio.models.embed_content(
                         model=self.model,
                         contents=[item.text for item in batch],
-                        config={"output_dimensionality": 1536},
+                        config=self._gemini_embed_config(),
                     )
                     if response.embeddings:
                         for item, embedding in zip(

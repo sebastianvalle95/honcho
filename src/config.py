@@ -214,6 +214,14 @@ class LLMSettings(HonchoSettings):
     VLLM_BASE_URL: str | None = None
 
     EMBEDDING_PROVIDER: Literal["openai", "gemini", "openrouter"] = "openai"
+    GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-001"
+    GEMINI_EMBEDDING_BACKEND: Literal["api_key", "vertex"] = "api_key"
+    GEMINI_EMBEDDING_VERTEX_PROJECT: str | None = None
+    GEMINI_EMBEDDING_VERTEX_LOCATION: str = "us-central1"
+    GEMINI_EMBEDDING_OUTPUT_DIMENSIONALITY: Annotated[
+        int | None,
+        Field(default=None, gt=0),
+    ] = None
 
     # General LLM settings
     DEFAULT_MAX_TOKENS: Annotated[int, Field(default=1000, gt=0, le=100_000)] = 2500
