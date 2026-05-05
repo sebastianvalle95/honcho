@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 import threading
 from collections import defaultdict
 from typing import NamedTuple
@@ -12,6 +13,10 @@ from openai import AsyncOpenAI
 from .config import EmbeddingModelConfig, resolve_embedding_model_config, settings
 
 logger = logging.getLogger(__name__)
+
+
+def _truthy_env(name: str) -> bool:
+    return os.getenv(name, "").lower() in {"1", "true", "yes", "on"}
 
 
 class BatchItem(NamedTuple):
@@ -40,21 +45,51 @@ class _EmbeddingClient:
         self.vector_dimensions: int = vector_dimensions
 
         if self.transport == "gemini":
-            if not config.api_key:
+            use_vertex = (
+                config.vertex_project is not None
+                or config.vertex_location is not None
+                or _truthy_env("GOOGLE_GENAI_USE_VERTEXAI")
+            )
+            if use_vertex:
+                project = (
+                    config.vertex_project
+                    or os.getenv("GOOGLE_CLOUD_PROJECT")
+                    or os.getenv("GOOGLE_PROJECT_ID")
+                )
+                if not project:
+                    raise ValueError(
+                        "Vertex Gemini embeddings require "
+                        + "EMBEDDING_MODEL_CONFIG__OVERRIDES__VERTEX_PROJECT "
+                        + "or GOOGLE_CLOUD_PROJECT"
+                    )
+                self.client: genai.Client | AsyncOpenAI = genai.Client(
+                    vertexai=True,
+                    project=project,
+                    location=config.vertex_location
+                    or os.getenv("GOOGLE_CLOUD_LOCATION")
+                    or "global",
+                )
+            elif not config.api_key:
                 raise ValueError("Gemini API key is required")
-            http_options = (
-                genai_types.HttpOptions(base_url=config.base_url)
-                if config.base_url
-                else None
+            else:
+                http_options = (
+                    genai_types.HttpOptions(base_url=config.base_url)
+                    if config.base_url
+                    else None
+                )
+                self.client = genai.Client(
+                    api_key=config.api_key,
+                    http_options=http_options,
+                )
+
+            gemini_token_limit = (
+                8192
+                if self.model in {"gemini-embedding-2", "gemini-embedding-2-preview"}
+                else 2048
             )
-            self.client: genai.Client | AsyncOpenAI = genai.Client(
-                api_key=config.api_key,
-                http_options=http_options,
-            )
-            # Gemini has a 2048 token limit
-            self.max_embedding_tokens: int = min(max_input_tokens, 2048)
-            # Gemini batch size is not documented, using conservative estimate
-            self.max_batch_size: int = 100
+            self.max_embedding_tokens = min(max_input_tokens, gemini_token_limit)
+            # Gemini embedding requests are single-input in current runtimes.
+            self.max_batch_size = 1
         else:  # openai
             if not config.api_key:
                 raise ValueError("OpenAI API key is required")

@@ -130,9 +130,77 @@ async def test_gemini_embedding_client_uses_output_dimensionality(
     embedding = await client.embed("hello world")
 
     assert embedding == [0.2] * 12
+    assert client.max_embedding_tokens == 2048
+    assert client.max_batch_size == 1
     assert calls == [
         {
             "model": "gemini-embedding-001",
+            "contents": "hello world",
+            "config": {"output_dimensionality": 12},
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_gemini_embedding_client_supports_vertex_stable_embedding_2(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    init_calls: list[dict[str, Any]] = []
+    embed_calls: list[dict[str, Any]] = []
+
+    class FakeGeminiModels:
+        async def embed_content(
+            self,
+            *,
+            model: str,
+            contents: str | list[str],
+            config: dict[str, Any],
+        ) -> SimpleNamespace:
+            embed_calls.append(
+                {
+                    "model": model,
+                    "contents": contents,
+                    "config": config,
+                }
+            )
+            return SimpleNamespace(
+                embeddings=[SimpleNamespace(values=[0.3] * 12)],
+            )
+
+    class FakeGeminiClient:
+        def __init__(self, **kwargs: Any) -> None:
+            init_calls.append(kwargs)
+            self.aio: Any = SimpleNamespace(models=FakeGeminiModels())
+
+    monkeypatch.setattr("src.embedding_client.genai.Client", FakeGeminiClient)
+
+    client = _EmbeddingClient(
+        EmbeddingModelConfig(
+            transport="gemini",
+            model="gemini-embedding-2",
+            vertex_project="test-project",
+            vertex_location="global",
+        ),
+        vector_dimensions=12,
+        max_input_tokens=20_000,
+        max_tokens_per_request=300_000,
+    )
+
+    embedding = await client.embed("hello world")
+
+    assert embedding == [0.3] * 12
+    assert client.max_embedding_tokens == 8192
+    assert client.max_batch_size == 1
+    assert init_calls == [
+        {
+            "vertexai": True,
+            "project": "test-project",
+            "location": "global",
+        }
+    ]
+    assert embed_calls == [
+        {
+            "model": "gemini-embedding-2",
             "contents": "hello world",
             "config": {"output_dimensionality": 12},
         }

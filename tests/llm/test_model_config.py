@@ -164,6 +164,24 @@ def test_resolve_embedding_model_config_reads_override_env(
     assert resolved.base_url == "http://localhost:8000/v1"
 
 
+def test_resolve_embedding_model_config_preserves_vertex_overrides() -> None:
+    configured = ConfiguredEmbeddingModelSettings(
+        transport="gemini",
+        model="gemini-embedding-2",
+        overrides=ModelOverrideSettings(
+            vertex_project="test-project",
+            vertex_location="global",
+        ),
+    )
+
+    resolved = resolve_embedding_model_config(configured)
+
+    assert resolved.model == "gemini-embedding-2"
+    assert resolved.transport == "gemini"
+    assert resolved.vertex_project == "test-project"
+    assert resolved.vertex_location == "global"
+
+
 def test_dialectic_level_settings_accepts_nested_model_config() -> None:
     from src.config import FallbackModelSettings
 
@@ -353,6 +371,8 @@ def test_env_template_uses_nested_model_config_keys() -> None:
 
     assert "EMBEDDING_MODEL_CONFIG__MODEL" in env_template
     assert "EMBEDDING_VECTOR_DIMENSIONS" in env_template
+    assert "EMBEDDING_MODEL_CONFIG__OVERRIDES__VERTEX_PROJECT" in env_template
+    assert "EMBEDDING_MODEL_CONFIG__OVERRIDES__VERTEX_LOCATION" in env_template
     assert "DERIVER_MODEL_CONFIG__MODEL" in env_template
     assert "DIALECTIC_LEVELS__minimal__MODEL_CONFIG__MODEL" in env_template
     assert "DIALECTIC_LEVELS__minimal__TOOL_CHOICE=auto" in env_template

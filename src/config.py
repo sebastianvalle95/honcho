@@ -62,6 +62,8 @@ class ModelOverrideSettings(BaseModel):
     api_key: str | None = None
     api_key_env: str | None = None
     base_url: str | None = None
+    vertex_project: str | None = None
+    vertex_location: str | None = None
 
     provider_params: dict[str, Any] = Field(default_factory=dict)
 
@@ -330,6 +332,8 @@ class EmbeddingModelConfig(BaseModel):
     transport: EmbeddingTransport = "openai"
     api_key: str | None = None
     base_url: str | None = None
+    vertex_project: str | None = None
+    vertex_location: str | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -452,6 +456,8 @@ def resolve_embedding_model_config(
         transport=configured.transport,
         api_key=api_key,
         base_url=configured.overrides.base_url,
+        vertex_project=configured.overrides.vertex_project,
+        vertex_location=configured.overrides.vertex_location,
     )
 
 
