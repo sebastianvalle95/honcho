@@ -35,7 +35,9 @@ class _EmbeddingClient:
             self.client = self._build_gemini_client(api_key)
             self.model = settings.LLM.GEMINI_EMBEDDING_MODEL
             gemini_token_limit = (
-                8192 if self.model == "gemini-embedding-2-preview" else 2048
+                8192
+                if self.model in {"gemini-embedding-2", "gemini-embedding-2-preview"}
+                else 2048
             )
             self.max_embedding_tokens = min(
                 settings.MAX_EMBEDDING_TOKENS, gemini_token_limit
